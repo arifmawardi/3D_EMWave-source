@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Straight Conductor — Cylindrical Grid (E, B, EM)</title>
+  <style>
+    html, body { height: 100%; margin: 0; background: #0b0d12; color: #0f172a; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; }
+    canvas { display: block; }
+    header {
+      position: fixed; left: 12px; top: 12px; z-index: 10;
+      background: rgba(255,255,255,0.92); border: 1px solid rgba(0,0,0,0.1);
+      border-radius: 14px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.18);
+      display: grid; gap: 8px; max-width: min(92vw, 720px);
+    }
+    .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    button {
+      padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(0,0,0,0.1);
+      background: #fff; cursor: pointer; font-weight: 600;
+    }
+    button.active { background: #0b5fff; color: #fff; border-color: #0b5fff; }
+    .fine { font-size: 12px; color: #334155; }
+    .slider-row { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
+    input[type="range"] { width: 260px; }
+    .toggles { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.168.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.168.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <div style="font-weight:700">Straight Conductor — Cylindrical grid (fields everywhere)</div>
+    <div class="row">
+      <button id="btnE"  title="1 — Stationary charges: electric field">Stationary (E)</button>
+      <button id="btnB"  title="2 — DC moving charges: magnetic field">Moving/DC (B)</button>
+      <button id="btnEM" title="3 — AC oscillating charges: EM wave">Oscillating (EM)</button>
+    </div>
+
+    <div class="slider-row" title="Controls both EM wave and charge oscillation frequency">
+      <span class="fine">AC frequency</span>
+      <input id="freq" type="range" min="0.2" max="4" step="0.1" value="1.2" />
+      <span class="fine"><span id="freqLabel">1.2</span> a.u.</span>
+    </div>
+
+    <div class="toggles fine">
+      <label><input id="showE" type="checkbox" checked> Show E (blue)</label>
+      <label><input id="showB" type="checkbox" checked> Show B (violet/orange)</label>
+      <label><input id="showGrid" type="checkbox" checked> Floor grid</label>
+    </div>
+
+    <div class="fine">
+      Drag to orbit • Wheel to zoom • Right-drag to pan • Keys: <b>1</b>=E, <b>2</b>=B, <b>3</b>=EM.
+      Illustrative only (not a solver).
+    </div>
+  </header>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    // Renderer
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // Scene & camera
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0d12);
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 300);
+    camera.position.set(12, 9, 18);
+
+    // Controls
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+	controls.dampingFactor = 0.3;
+
+    // Lights
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.05));
+    const dir = new THREE.DirectionalLight(0xffffff, 0.85);
+    dir.position.set(8, 12, 6);
+    scene.add(dir);
+
+    // Floor grid
+    const floorGrid = new THREE.GridHelper(80, 80, 0x334155, 0x1f2937);
+    floorGrid.position.y = -6;
+    scene.add(floorGrid);
+
+    // UI elements
+    const btnE  = document.getElementById("btnE");
+    const btnB  = document.getElementById("btnB");
+    const btnEM = document.getElementById("btnEM");
+    const showEEl = document.getElementById("showE");
+    const showBEl = document.getElementById("showB");
+    const showGridEl = document.getElementById("showGrid");
+    const freq = document.getElementById("freq");
+    const freqLabel = document.getElementById("freqLabel");
+
+    // Conductor (vertical, WHITE)
+    const wireRadius = 0.15;
+    const wire = new THREE.Mesh(
+      new THREE.CylinderGeometry(wireRadius, wireRadius, 10, 48, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.75, roughness: 0.2, envMapIntensity: 0.9 })
+    );
+    scene.add(wire);
+
+    // Column of CHARGES on +X surface (YELLOW), in-phase oscillation
+    const chargeDots = [];
+    const chargeBaseYs = [];
+    const dotCount = 12;
+    (function buildChargeColumn() {
+      const yMin = -4.6, yMax = 4.6;
+      const xOnSurface = wireRadius-0.15; // exactly on the conductor surface (+X)
+      const geom = new THREE.SphereGeometry(0.18, 24, 16);
+      for (let i = 0; i < dotCount; i++) {
+        const t = (dotCount <= 1) ? 0 : i / (dotCount - 1);
+        const y = yMin + t * (yMax - yMin);
+        const dot = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({ color: 0xffff00 })); // yellow
+        dot.position.set(xOnSurface, y, 0);
+        chargeDots.push(dot);
+        chargeBaseYs.push(y);
+        scene.add(dot);
+      }
+    })();
+
+    // ---------- Cylindrical lattice (shared by all modes) ----------
+    // Grid parameters (tweak here if you want denser/sparser sampling)
+    const cyl = {
+      Nr: 6,                // number of radial rings
+      Nphi: 32,             // angular samples per ring
+      Ny: 7,                // vertical samples
+      rMin: wireRadius + 0.3,
+      rMax: 6.5,            // how far out to sample
+      yMin: -5.0,
+      yMax:  5.0
+    };
+
+    const lattice = []; // {x,y,z,r,phi}
+    for (let ir = 0; ir < cyl.Nr; ir++) {
+      const r = cyl.rMin + (ir/(cyl.Nr-1)) * (cyl.rMax - cyl.rMin);
+      for (let ip = 0; ip < cyl.Nphi; ip++) {
+        const phi = (ip / cyl.Nphi) * 2*Math.PI;
+        const cos = Math.cos(phi), sin = Math.sin(phi);
+        for (let iy = 0; iy < cyl.Ny; iy++) {
+          const y = cyl.yMin + (iy/(cyl.Ny-1)) * (cyl.yMax - cyl.yMin);
+          const x = r * cos, z = r * sin;
+          lattice.push({ x, y, z, r, phi });
+        }
+      }
+    }
+
+    // Groups for each mode
+    const groupE   = new THREE.Group();  // E arrows (radial from wire)
+    const groupB   = new THREE.Group();  // B arrows (tangential around wire)
+    const groupEME = new THREE.Group();  // EM: E arrows (±y)
+    const groupEMB = new THREE.Group();  // EM: B arrows (±φ)
+    scene.add(groupE, groupB, groupEME, groupEMB);
+
+    // Colors
+    const colE    = new THREE.Color(0x2aa1ff); // E (blue)
+    const colB    = new THREE.Color(0xff7a00); // B (violet)
+    const colEM_E = colE.clone();              // EM E (blue)
+    const colEM_B = new THREE.Color(0xff7a00); // EM B (orange)
+
+    // Helpers
+    function makeArrow(origin, dir, length, color){
+      const helper = new THREE.ArrowHelper(dir.clone().normalize(), origin, length, color.getHex());
+      helper.cone.scale.set(1.25, 1.25, 1.25);
+      return helper;
+    }
+
+    // Build arrows for all modes using the SAME cylindrical lattice
+    (function buildAll() {
+      // Stationary (E): radial from axis
+      for (const p of lattice) {
+        const dir = new THREE.Vector3(p.x, 0, p.z).normalize();
+        const a = makeArrow(new THREE.Vector3(p.x, p.y, p.z), dir, 0.6, colE);
+        a.visible = showEEl.checked;
+        groupE.add(a);
+      }
+
+      // Moving/DC (B): tangential around axis (φ̂)
+      for (const p of lattice) {
+        const tangent = new THREE.Vector3(-Math.sin(p.phi), 0, Math.cos(p.phi));
+        const a = makeArrow(new THREE.Vector3(p.x, p.y, p.z), tangent, 0.55, colB);
+        a.visible = showBEl.checked;
+        groupB.add(a);
+      }
+
+      // EM (cylindrical ripples): E along ±ŷ, B along ±φ̂ at EVERY point
+      for (const p of lattice) {
+        const e = makeArrow(new THREE.Vector3(p.x, p.y, p.z), new THREE.Vector3(0,1,0), 0.01, colEM_E);
+        const bdir = new THREE.Vector3(-Math.sin(p.phi), 0, Math.cos(p.phi)); // φ̂
+        const b = makeArrow(new THREE.Vector3(p.x, p.y, p.z), bdir, 0.01, colEM_B);
+        e.visible = showEEl.checked;
+        b.visible = showBEl.checked;
+        groupEME.add(e);
+        groupEMB.add(b);
+      }
+    })();
+
+    // Mode switching
+    const Modes = { E: 0, B: 1, EM: 2 };
+    let mode = Modes.E;
+    function setActive(btn){ [btnE, btnB, btnEM].forEach(b => b.classList.toggle("active", b === btn)); }
+    function applyMode(m){
+      mode = m;
+      groupE.visible   = (m === Modes.E);
+      groupB.visible   = (m === Modes.B);
+      groupEME.visible = (m === Modes.EM);
+      groupEMB.visible = (m === Modes.EM);
+    }
+    btnE.onclick  = () => { setActive(btnE);  applyMode(Modes.E);  };
+    btnB.onclick  = () => { setActive(btnB);  applyMode(Modes.B);  };
+    btnEM.onclick = () => { setActive(btnEM); applyMode(Modes.EM); };
+    setActive(btnE); applyMode(Modes.E);
+
+    // Toggles
+    showEEl.addEventListener("change", () => {
+      if (mode === Modes.E) groupE.children.forEach(a => a.visible = showEEl.checked);
+      if (mode === Modes.EM) groupEME.children.forEach(a => a.visible = showEEl.checked);
+    });
+    showBEl.addEventListener("change", () => {
+      if (mode === Modes.B) groupB.children.forEach(a => a.visible = showBEl.checked);
+      if (mode === Modes.EM) groupEMB.children.forEach(a => a.visible = showBEl.checked);
+    });
+    showGridEl.addEventListener("change", () => { floorGrid.visible = showGridEl.checked; });
+
+    // EM parameters (k = ω/c)
+    const em = { f: 1.2, w: 1.2*2*Math.PI, c: 12, k: (1.2*2*Math.PI)/12, gain: 1.5, minLen: 0.02, bScale: 6, E0: 1.0 };
+    function updateFreq() {
+      em.f = parseFloat(freq.value);
+      freqLabel.textContent = em.f.toFixed(1);
+      em.w = em.f * 2 * Math.PI;
+      em.k = em.w / em.c; // keep c = ω/k
+    }
+    updateFreq();
+    freq.addEventListener("input", updateFreq);
+
+    // Keyboard shortcuts
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "1") btnE.click();
+      if (e.key === "2") btnB.click();
+      if (e.key === "3") btnEM.click();
+    });
+
+    // Animation
+    let t = 0; const clock = new THREE.Clock();
+    function animate(){
+      const dt = Math.min(clock.getDelta(), 0.033);
+      t += dt;
+
+      // Charges on the conductor
+      if (mode === Modes.E) {
+        // static (no net motion)
+        for (let i = 0; i < chargeDots.length; i++) {
+          chargeDots[i].position.y = chargeBaseYs[i];
+        }
+      } else if (mode === Modes.B) {
+        // drift upward with wrap-around (DC current)
+        const yMin = Math.min(...chargeBaseYs), yMax = Math.max(...chargeBaseYs), span = yMax - yMin;
+        const speed = 0.9; // a.u.
+        for (const dot of chargeDots) {
+          let y = dot.position.y + speed * dt;
+          if (y > yMax) y -= span;
+          dot.position.y = y;
+        }
+      } else if (mode === Modes.EM) {
+        // in-phase oscillation with the EM frequency
+        const A = 0.35;
+        const phaseAll = -em.w * t; // same phase for all dots
+        for (let i = 0; i < chargeDots.length; i++) {
+          chargeDots[i].position.y = chargeBaseYs[i] + A * Math.sin(phaseAll);
+        }
+      }
+
+      // Field arrows
+      if (mode === Modes.E) {
+        // subtle shimmer
+        groupE.children.forEach(a => {
+          const L = 0.55 + 0.05*Math.sin(3*t + a.position.x);
+          a.setLength(L, 0.24, 0.12);
+          a.setColor(colE);
+          a.visible = showEEl.checked;
+        });
+      } else if (mode === Modes.B) {
+        groupB.children.forEach(a => {
+          const L = 0.5 + 0.05*Math.sin(3*t + a.position.z);
+          a.setLength(L, 0.24, 0.12);
+          a.setColor(colB);
+          a.visible = showBEl.checked;
+        });
+      } else if (mode === Modes.EM) {
+        // CYLINDRICAL RIPPLE: phase = k*r - ωt, r = sqrt(x^2 + z^2)
+        const E0 = em.E0, gain = em.gain, minL = em.minLen, c = em.c;
+
+        // E field (±ŷ), flips direction by sign
+        for (const a of groupEME.children) {
+          const x = a.position.x, z = a.position.z;
+          const r = Math.hypot(x, z);
+          const phase = em.k * r - em.w * t;
+          const amp = 0.5*E0 * Math.sin(phase);
+          const L = Math.abs(amp) * gain + minL;
+          const dir = (amp >= 0) ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, -1, 0);
+          a.setDirection(dir);
+          a.setLength(L, 0.30 * L, 0.15 * L);
+          a.setColor(colEM_E);
+          a.visible = showEEl.checked;
+        }
+
+        // B field (±φ̂), flips by sign
+        const B0vis = (E0 / c) * em.bScale;
+        for (const a of groupEMB.children) {
+          const x = a.position.x, z = a.position.z;
+          const r = Math.hypot(x, z);
+          const phase = em.k * r - em.w * t;
+          const amp = B0vis * Math.sin(phase);
+          const L = Math.abs(amp) * gain + minL;
+
+          // base φ̂ direction at this point
+          const phi = Math.atan2(z, x);
+          const bx = -Math.sin(phi), bz = Math.cos(phi);
+          const dir = (amp >= 0) ? new THREE.Vector3(bx, 0, bz) : new THREE.Vector3(-bx, 0, -bz);
+
+          a.setDirection(dir);
+          a.setLength(L, 0.30 * L, 0.15 * L);
+          a.setColor(colEM_B);
+          a.visible = showBEl.checked;
+        }
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    animate();
+
+    // Resize
+    window.addEventListener("resize", () => {
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+    });
+  </script>
+</body>
+</html>
