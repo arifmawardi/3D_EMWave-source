@@ -38,9 +38,9 @@
   <header>
     <div style="font-weight:700">Straight Conductor — Cylindrical grid (fields everywhere)</div>
     <div class="row">
-      <button id="btnE"  title="1 — Stationary charges: electric field">Stationary (E)</button>
-      <button id="btnB"  title="2 — DC moving charges: magnetic field">Moving/DC (B)</button>
-      <button id="btnEM" title="3 — AC oscillating charges: EM wave">Oscillating (EM)</button>
+      <button id="btnE"  title="1 — Stationary charges: electric field">Stationary charges (E)</button>
+      <button id="btnB"  title="2 — DC moving charges: magnetic field">Steady current (B)</button>
+      <button id="btnEM" title="3 — AC oscillating charges: EM wave">Oscillating charges (EM)</button>
     </div>
 
     <div class="slider-row" title="Controls both EM wave and charge oscillation frequency">
@@ -186,7 +186,7 @@
         groupE.add(a);
       }
 
-      // Moving/DC (B): tangential around axis (φ̂)
+      // Steady current (B): tangential around axis (φ̂)
       for (const p of lattice) {
         const tangent = new THREE.Vector3(-Math.sin(p.phi), 0, Math.cos(p.phi));
         const a = makeArrow(new THREE.Vector3(p.x, p.y, p.z), tangent, 0.55, colB);
